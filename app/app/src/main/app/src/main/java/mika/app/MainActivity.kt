@@ -9,6 +9,9 @@ import android.graphics.PixelFormat
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.*
 import android.webkit.*
 import android.widget.*
@@ -66,8 +69,51 @@ class OverlayService : Service() {
     private lateinit var wm: WindowManager
     private lateinit var root: FrameLayout
     private lateinit var web: WebView
+    private var speechRecognizer: SpeechRecognizer? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    inner class MikaBridge {
+        @JavascriptInterface
+        fun startVoice(lang: String) {
+            mainHandler.post {
+                try {
+                    speechRecognizer?.destroy()
+                    speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@OverlayService)
+                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+                    }
+                    speechRecognizer?.setRecognitionListener(object : RecognitionListener {
+                        override fun onReadyForSpeech(params: Bundle?) {
+                            web.evaluateJavascript("window.onNativeMicState && window.onNativeMicState('listen')", null)
+                        }
+                        override fun onResults(results: Bundle?) {
+                            val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                            val text = list?.firstOrNull()?.replace("'", "\\'") ?: ""
+                            web.evaluateJavascript("window.onNativeMicState && window.onNativeMicState('idle')", null)
+                            if (text.isNotEmpty()) {
+                                web.evaluateJavascript("window.onNativeSpeech && window.onNativeSpeech('$text')", null)
+                            }
+                        }
+                        override fun onError(error: Int) {
+                            web.evaluateJavascript("window.onNativeMicState && window.onNativeMicState('err')", null)
+                        }
+                        override fun onBeginningOfSpeech() {}
+                        override fun onRmsChanged(rmsdB: Float) {}
+                        override fun onBufferReceived(buffer: ByteArray?) {}
+                        override fun onEndOfSpeech() {}
+                        override fun onPartialResults(partialResults: Bundle?) {}
+                        override fun onEvent(eventType: Int, params: Bundle?) {}
+                    })
+                    speechRecognizer?.startListening(intent)
+                } catch (e: Exception) {
+                    web.evaluateJavascript("window.onNativeMicState && window.onNativeMicState('err')", null)
+                }
+            }
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -102,6 +148,7 @@ class OverlayService : Service() {
                 mediaPlaybackRequiresUserGesture = false; allowFileAccess = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             }
+            addJavascriptInterface(MikaBridge(), "AndroidMika")
             webViewClient = WebViewClient()
             webChromeClient = object : WebChromeClient() {
                 override fun onPermissionRequest(r: PermissionRequest) { r.grant(r.resources) }
@@ -131,6 +178,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
+        speechRecognizer?.destroy()
         if (::root.isInitialized) wm.removeView(root)
         if (::web.isInitialized) web.destroy()
     }
