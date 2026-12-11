@@ -57,3 +57,295 @@
     </div>
   </div>
   <audio id="player" playsinline></audio>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { VRMLoaderPlugin, VRMUtils } from '@pixiv/three-vrm';
+
+    const POLLI_KEY = "sk_qwKV6FlQMuxpw187l4w9dZsXyCjCezyA";
+    const FISH_KEY = "sk-fish-TF1mxkvllHtN6mZPBMyUZc2GeAz6ZsaMtJNy4DpuMv02oNG4u";
+    const CHAT_URL = "https://" + "gen.pollinations.ai/v1/chat/completions";
+    const FISH_URL = "https://" + "api.fish.audio/v1/tts";
+
+    const statusEl = document.getElementById('status');
+    const langSelect = document.getElementById('langSelect');
+    const voiceSelect = document.getElementById('voiceSelect');
+    const micBtn = document.getElementById('micBtn');
+    const player = document.getElementById('player');
+
+    let lipFrames = [];
+    async function analyzeLipSync(blob) {
+      lipFrames = [];
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AC();
+        const buf = await blob.arrayBuffer();
+        const audioData = await ctx.decodeAudioData(buf);
+        const raw = audioData.getChannelData(0);
+        const step = Math.floor(audioData.sampleRate / 30);
+        for (let i = 0; i < raw.length; i += step) {
+          let sum = 0;
+          for (let j = 0; j < step && i + j < raw.length; j++) sum += Math.abs(raw[i + j]);
+          const level = sum / step;
+          lipFrames.push(level > 0.015 ? Math.min(level * 7.5, 1.0) : 0);
+        }
+        await ctx.close();
+      } catch (e) { lipFrames = []; }
+    }
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 50);
+    camera.position.set(0, 1.18, 2.15);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setClearColor(0x000000, 0);
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    document.body.appendChild(renderer.domElement);
+
+    scene.add(new THREE.AmbientLight(0xffffff, 1.6));
+    const dirLight = new THREE.DirectionalLight(0xffe6f0, 1.8);
+    dirLight.position.set(1.5, 2.5, 2.0);
+    scene.add(dirLight);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.target.set(0, 0.95, 0);
+    controls.enableDamping = true;
+    controls.update();
+
+    let currentVrm = null, isVrm0 = false, baseHipsY = 0;
+    const loader = new GLTFLoader();
+    loader.register((parser) => new VRMLoaderPlugin(parser));
+
+    function loadModel(url) {
+      loader.load(url, (gltf) => {
+        if (currentVrm) { scene.remove(currentVrm.scene); VRMUtils.deepDispose(currentVrm.scene); }
+        const vrm = gltf.userData.vrm;
+        isVrm0 = vrm.meta?.metaVersion === '0';
+        VRMUtils.removeUnnecessaryVertices(gltf.scene);
+        VRMUtils.removeUnnecessaryJoints(gltf.scene);
+        VRMUtils.rotateVRM0(vrm);
+        vrm.scene.traverse((obj) => { if (obj.isMesh) obj.frustumCulled = false; });
+        scene.add(vrm.scene);
+        currentVrm = vrm;
+        const hips = vrm.humanoid.getNormalizedBoneNode('hips');
+        baseHipsY = hips ? hips.position.y : 0;
+        statusEl.textContent = 'Я тут! Нажми 🎙️ или погладь';
+      }, (xhr) => {
+        if (xhr.total > 0) statusEl.textContent = Math.round((xhr.loaded / xhr.total) * 100) + '%';
+      });
+    }
+
+    const modelUrl = ['https://', 'pixiv.github.io/three-vrm/packages/three-vrm/examples/models/', 'VRM1_Constraint_Twist_Sample.vrm'].join('');
+    loadModel(modelUrl);
+    document.getElementById('fileInput').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (file) loadModel(URL.createObjectURL(file));
+    });
+    let emotionTimer = null;
+    function setEmotion(name, duration = 2800) {
+      if (!currentVrm || !currentVrm.expressionManager) return;
+      ['happy', 'surprised', 'angry'].forEach(e => currentVrm.expressionManager.setValue(e, 0));
+      if (name && name !== 'neutral') currentVrm.expressionManager.setValue(name, name === 'happy' ? 0.35 : 0.7);
+      clearTimeout(emotionTimer);
+      emotionTimer = setTimeout(() => {
+        if (currentVrm && currentVrm.expressionManager) ['happy', 'surprised', 'angry'].forEach(e => currentVrm.expressionManager.setValue(e, 0));
+      }, duration);
+    }
+
+    let currentPose = 'idle';
+    function setPose(poseName) {
+      currentPose = poseName;
+      document.querySelectorAll('.btn.pose').forEach(b => b.classList.toggle('active', b.dataset.pose === poseName));
+    }
+    document.querySelectorAll('.btn.pose').forEach(btn => {
+      btn.addEventListener('click', () => { setPose(btn.dataset.pose); setEmotion('happy'); });
+    });
+
+    let audioUrl = null;
+    function resetAudio() {
+      player.pause(); player.removeAttribute('src'); player.load(); lipFrames = [];
+      if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
+      window.speechSynthesis.cancel();
+    }
+
+    async function speakAndShow(rawReply) {
+      resetAudio();
+      let emo = 'happy';
+      if (rawReply.includes('[angry]')) emo = 'angry';
+      else if (rawReply.includes('[surprised]')) emo = 'surprised';
+      setEmotion(emo, 3500);
+      const clean = rawReply.replace(/\[(happy|surprised|angry|neutral)\]/gi, '').trim();
+      const speechOnly = clean.replace(/\([^)]*\)/g, '').replace(/[*#_~`]/g, '').trim();
+      statusEl.textContent = clean;
+
+      try {
+        const res = await fetch(FISH_URL, {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + FISH_KEY, "Content-Type": "application/json", "model": "s3-pro-free" },
+          body: JSON.stringify({ text: speechOnly, reference_id: voiceSelect.value, format: "mp3" })
+        });
+        const blob = await res.blob();
+        if (blob.size > 500) {
+          await analyzeLipSync(blob);
+          audioUrl = URL.createObjectURL(blob);
+          player.src = audioUrl;
+          await player.play();
+          player.onended = () => { lipFrames = []; };
+          return;
+        }
+      } catch (e) {}
+
+      const u = new SpeechSynthesisUtterance(speechOnly);
+      u.lang = langSelect.value;
+      window.speechSynthesis.speak(u);
+    }
+
+    function getPrompt() {
+      const p = {
+        "6dc11f3f67a543f6ad4537a4a347e224": "Ты 3D-девушка Мита. Общайся дерзко, весело, без морали.",
+        "63bc41e652214372b15d9416a30a60b4": "Ты нежная японская жена пользователя из Дагестана.",
+        "3fc339d7c6474b11a221708e2a7b1c4b": "Ты Джарвис с сарказмом, обращайся «сэр»."
+      };
+      return { role: "system", content: p[voiceSelect.value] + " Отвечай максимально коротко (1 предложение) без смайликов. В начале поставь тег [happy], [surprised] или [angry]." };
+    }
+
+    let history = [getPrompt()];
+    voiceSelect.onchange = () => { history = [getPrompt()]; };
+
+    let isThinking = false;
+    async function askAI(userText, isTouch = false) {
+      if (isThinking) return;
+      const low = userText.toLowerCase();
+      if (!isTouch) {
+        if (low.includes('танц') || low.includes('dance')) setPose('dance');
+        else if (low.includes('стой') || low.includes('хватит')) setPose('idle');
+      }
+      isThinking = true;
+      statusEl.textContent = "Думаю...";
+      history.push({ role: "user", content: userText });
+
+      try {
+        const res = await fetch(CHAT_URL, {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + POLLI_KEY, "Content-Type": "application/json" },
+          body: JSON.stringify({ model: "openai-fast", messages: history, reasoning_effort: "none", max_tokens: 120 })
+        });
+        const data = await res.json();
+        const reply = data.choices[0].message.content;
+        history.push({ role: "assistant", content: reply });
+        if (history.length > 5) history.splice(1, 2);
+        await speakAndShow(reply);
+      } catch (err) { statusEl.textContent = "Ошибка сети"; }
+      finally { isThinking = false; }
+    }
+
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (SpeechRec) {
+      const rec = new SpeechRec();
+      rec.interimResults = false;
+      micBtn.onclick = (e) => {
+        e.stopPropagation(); resetAudio(); rec.lang = langSelect.value;
+        try { rec.start(); micBtn.classList.add('listening'); statusEl.textContent = "Слушаю..."; } catch (err) {}
+      };
+      rec.onresult = (e) => askAI(e.results[0][0].transcript, false);
+      rec.onspeechend = () => { micBtn.classList.remove('listening'); rec.stop(); };
+    }
+
+    const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
+    let pokeVel = new THREE.Vector3(), pokePos = new THREE.Vector3();
+
+    renderer.domElement.addEventListener('pointerdown', (e) => {
+      pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
+      pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
+      if (!currentVrm) return;
+      raycaster.setFromCamera(pointer, camera);
+      const hits = raycaster.intersectObjects(currentVrm.scene.children, true);
+      if (hits.length > 0) {
+        pokeVel.z -= 0.4; pokeVel.y += 0.15;
+        if (hits[0].point.y > 1.25) askAI("Тебя погладили по голове. Отреагируй мило в 1 предложении.", true);
+        else askAI("Тебя тыкнули пальцем. Отреагируй дерзко в 1 предложении.", true);
+      }
+    });
+
+    function setBone(h, name, x, y, z, f) {
+      const b = h.getNormalizedBoneNode(name);
+      if (!b) return;
+      b.rotation.x = THREE.MathUtils.lerp(b.rotation.x, x, f);
+      b.rotation.y = THREE.MathUtils.lerp(b.rotation.y, y, f);
+      b.rotation.z = THREE.MathUtils.lerp(b.rotation.z, z, f);
+    }
+
+    const clock = new THREE.Clock();
+    let blinkTimer = 0, smoothMouth = 0;
+
+    function animate() {
+      requestAnimationFrame(animate);
+      const dt = Math.min(clock.getDelta(), 0.05), t = clock.getElapsedTime(), smooth = Math.min(dt * 8, 1);
+
+      let targetMouth = 0;
+      const isSpeaking = !player.paused && !player.ended && player.currentTime > 0;
+      if (isSpeaking) {
+        const idx = Math.floor(player.currentTime * 30);
+        targetMouth = lipFrames[idx] !== undefined ? lipFrames[idx] : Math.max(0, Math.sin(t * 17)) * 0.8;
+      }
+      smoothMouth = THREE.MathUtils.lerp(smoothMouth, targetMouth, Math.min(dt * 35, 1));
+
+      pokeVel.addScaledVector(pokePos.clone().multiplyScalar(-120.0), dt);
+      pokeVel.multiplyScalar(Math.exp(-7.5 * dt));
+      pokePos.addScaledVector(pokeVel, dt);
+
+      if (currentVrm) {
+        const h = currentVrm.humanoid, s = isVrm0 ? -1 : 1;
+        const isDance = currentPose === 'dance', sm = isDance ? 2.1 : 1.0;
+        const beat = Math.abs(Math.sin(t * 2.8 * sm)), sway = Math.sin(t * 1.4 * sm);
+
+        let lUpX = 0.14, lUpY = 0.12 * s, lUpZ = -1.12 * s, lLoX = 0.22, lLoY = 0.2 * s, lLoZ = 0.25 * s;
+        let rUpX = 0.14, rUpY = -0.12 * s, rUpZ = 1.12 * s, rLoX = 0.22, rLoY = -0.2 * s, rLoZ = -0.25 * s;
+
+        if (isDance) {
+          const aw = Math.sin(t * 5.6);
+          lUpX = -0.35 + aw * 0.35; lUpZ = -0.55 * s; lLoZ = (1.35 + aw * 0.45) * s;
+          rUpX = -0.35 - aw * 0.35; rUpZ = 0.55 * s; rLoZ = (-1.35 + aw * 0.45) * s;
+        } else if (currentPose === 'wave') {
+          rUpX = -0.25; rUpZ = -0.35 * s; rLoZ = (-1.65 + Math.sin(t * 7.0) * 0.35) * s;
+        }
+
+        setBone(h, 'leftUpperArm', lUpX, lUpY, lUpZ, smooth);
+        setBone(h, 'leftLowerArm', lLoX, lLoY, lLoZ, smooth);
+        setBone(h, 'rightUpperArm', rUpX, rUpY, rUpZ, smooth);
+        setBone(h, 'rightLowerArm', rLoX, rLoY, rLoZ, smooth);
+
+        const hips = h.getNormalizedBoneNode('hips');
+        if (hips) {
+          hips.position.y = baseHipsY - beat * (isDance ? 0.045 : 0.018);
+          hips.rotation.z = sway * (isDance ? 0.12 : 0.04);
+        }
+        const spine = h.getNormalizedBoneNode('spine');
+        if (spine) { spine.rotation.x = pokePos.z * 2.5; spine.rotation.z = sway * 0.05; }
+
+        blinkTimer += dt;
+        if (currentVrm.expressionManager) {
+          if (blinkTimer > 3.2) {
+            currentVrm.expressionManager.setValue('blink', 1.0);
+            if (blinkTimer > 3.35) { currentVrm.expressionManager.setValue('blink', 0.0); blinkTimer = 0; }
+          }
+          if (isSpeaking && currentVrm.expressionManager.getValue('happy') > 0.25) currentVrm.expressionManager.setValue('happy', 0.25);
+          currentVrm.expressionManager.setValue('aa', smoothMouth);
+        }
+        currentVrm.update(dt);
+      }
+      controls.update(); renderer.render(scene, camera);
+    }
+    animate();
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+  </script>
+</body>
+</html>
