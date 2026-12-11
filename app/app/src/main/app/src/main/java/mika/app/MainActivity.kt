@@ -87,7 +87,7 @@ class VoiceProxyActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 777 && resultCode == RESULT_OK) {
-            val text = data?.getStringArrayListExtra(RecognizerIntent.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+            val text = data?.getStringArrayListExtra("results_recognition")?.firstOrNull() ?: ""
             OverlayService.sendResult(text)
         } else {
             OverlayService.sendResult("")
