@@ -65,8 +65,9 @@
 
     const POLLI_KEY = "sk_qwKV6FlQMuxpw187l4w9dZsXyCjCezyA";
     const FISH_KEY = "sk-fish-TF1mxkvllHtN6mZPBMyUZc2GeAz6ZsaMtJNy4DpuMv02oNG4u";
-    const CHAT_URL = "https://" + "gen.pollinations.ai/v1/chat/completions";
-    const FISH_URL = "https://" + "api.fish.audio/v1/tts";
+    const PROXY = "https://" + "corsproxy.io/?";
+    const CHAT_URL = PROXY + encodeURIComponent("https://" + "gen.pollinations.ai/v1/chat/completions");
+    const FISH_URL = PROXY + encodeURIComponent("https://" + "api.fish.audio/v1/tts");
 
     const statusEl = document.getElementById('status');
     const langSelect = document.getElementById('langSelect');
