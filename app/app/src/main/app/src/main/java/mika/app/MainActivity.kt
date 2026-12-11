@@ -43,7 +43,9 @@ class MainActivity : AppCompatActivity() {
             textSize = 14f
             setOnClickListener { stopService(Intent(this@MainActivity, OverlayService::class.java)) }
         }
-        layout.addView(title); layout.addView(btnStart); layout.addView(btnStop)
+        layout.addView(title)
+        layout.addView(btnStart)
+        layout.addView(btnStop)
         setContentView(layout)
     }
 
@@ -64,6 +66,7 @@ class MainActivity : AppCompatActivity() {
 }
 
 class VoiceProxyActivity : Activity() {
+    @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val lang = intent.getStringExtra("lang") ?: "ru-RU"
@@ -80,7 +83,7 @@ class VoiceProxyActivity : Activity() {
         }
     }
 
-    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 777 && resultCode == RESULT_OK) {
@@ -97,6 +100,7 @@ class OverlayService : Service() {
     private lateinit var wm: WindowManager
     private lateinit var root: FrameLayout
     private lateinit var web: WebView
+    val mainHandler = Handler(Looper.getMainLooper())
 
     companion object {
         var instance: OverlayService? = null
@@ -111,7 +115,6 @@ class OverlayService : Service() {
         }
     }
 
-    val mainHandler = Handler(Looper.getMainLooper())
     override fun onBind(intent: Intent?): IBinder? = null
 
     inner class MikaBridge {
@@ -143,7 +146,12 @@ class OverlayService : Service() {
 
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         root = FrameLayout(this)
-        val flag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE
+        val flag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
         val dm = resources.displayMetrics
         val params = WindowManager.LayoutParams(
             (dm.widthPixels * 0.72).toInt(), (dm.heightPixels * 0.62).toInt(), flag,
@@ -151,15 +159,18 @@ class OverlayService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (dm.widthPixels * 0.14).toInt(); y = (dm.heightPixels * 0.22).toInt()
+            x = (dm.widthPixels * 0.14).toInt()
+            y = (dm.heightPixels * 0.22).toInt()
         }
 
         web = WebView(this).apply {
             setBackgroundColor(Color.TRANSPARENT)
             setLayerType(View.LAYER_TYPE_HARDWARE, null)
             settings.apply {
-                javaScriptEnabled = true; domStorageEnabled = true
-                mediaPlaybackRequiresUserGesture = false; allowFileAccess = true
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                mediaPlaybackRequiresUserGesture = false
+                allowFileAccess = true
                 mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
             }
             addJavascriptInterface(MikaBridge(), "AndroidMika")
@@ -171,16 +182,24 @@ class OverlayService : Service() {
         }
 
         val drag = TextView(this).apply {
-            text = "✥ Перетащить"; textSize = 11f
-            setTextColor(0xCCFFFFFF.toInt()); setBackgroundColor(0x55000000); setPadding(18, 6, 18, 6)
+            text = "✥ Перетащить"
+            textSize = 11f
+            setTextColor(0xCCFFFFFF.toInt())
+            setBackgroundColor(0x55000000)
+            setPadding(18, 6, 18, 6)
         }
-        var ix = 0; var iy = 0; var tx = 0f; var ty = 0f
+        var ix = 0
+        var iy = 0
+        var tx = 0f
+        var ty = 0f
         drag.setOnTouchListener { _, e ->
             when (e.action) {
                 MotionEvent.ACTION_DOWN -> { ix = params.x; iy = params.y; tx = e.rawX; ty = e.rawY; true }
                 MotionEvent.ACTION_MOVE -> {
-                    params.x = ix + (e.rawX - tx).toInt(); params.y = iy + (e.rawY - ty).toInt()
-                    wm.updateViewLayout(root, params); true
+                    params.x = ix + (e.rawX - tx).toInt()
+                    params.y = iy + (e.rawY - ty).toInt()
+                    wm.updateViewLayout(root, params)
+                    true
                 }
                 else -> false
             }
