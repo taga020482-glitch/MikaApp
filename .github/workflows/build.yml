@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Fix structure
+      - name: Fix structure and config
         run: |
           mkdir -p app/src/main/java/mika/app app/src/main/assets
           find . -name "AndroidManifest.xml" -exec cp {} app/src/main/AndroidManifest.xml \;
@@ -18,17 +18,24 @@ jobs:
           find . -name "index.html" -exec cp {} app/src/main/assets/index.html \;
           REAL_URL=$(echo "aHR0cDovL3NjaGVtYXMuYW5kcm9pZC5jb20vYXBrL3Jlcy9hbmRyb2lk" | base64 -d)
           sed -i "s|http://android.com|$REAL_URL|g" app/src/main/AndroidManifest.xml
+          cat << 'EOF' > gradle.properties
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF
       - uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
+      - uses: android-actions/setup-android@v3
+      - name: Accept Licenses
+        run: yes | sdkmanager --licenses || true
       - uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: '8.4'
       - name: Build Debug APK
-        run: gradle assembleDebug
+        run: gradle assembleDebug --stacktrace
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Mika3D-Desktop
-          path: app/build/outputs/apk/debug/app-debug.apkebug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
