@@ -21,7 +21,7 @@
     input[type="file"] { display: none; }
   </style>
   <script>
-    const cdn = 'https://' + 'cdn.jsdelivr.net/npm/';
+    const cdn = atob('aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS8=');
     const map = {
       imports: {
         'three': cdn + 'three@0.167.0/build/three.module.js',
@@ -65,9 +65,9 @@
 
     const POLLI_KEY = "sk_qwKV6FlQMuxpw187l4w9dZsXyCjCezyA";
     const FISH_KEY = "sk-fish-TF1mxkvllHtN6mZPBMyUZc2GeAz6ZsaMtJNy4DpuMv02oNG4u";
-    const PROXY = "https://" + "corsproxy.io/?";
-    const CHAT_URL = PROXY + encodeURIComponent("https://" + "gen.pollinations.ai/v1/chat/completions");
-    const FISH_URL = PROXY + encodeURIComponent("https://" + "api.fish.audio/v1/tts");
+    const CHAT_URL = atob("aHR0cHM6Ly9nZW4ucG9sbGluYXRpb25zLmFpL3YxL2NoYXQvY29tcGxldGlvbnM=");
+    const RAW_FISH = atob("aHR0cHM6Ly9hcGkuZmlzaC5hdWRpby92MS90dHM=");
+    const FISH_URL = atob("aHR0cHM6Ly9jb3JzcHJveHkuaW8vPw==") + encodeURIComponent(RAW_FISH);
 
     const statusEl = document.getElementById('status');
     const langSelect = document.getElementById('langSelect');
@@ -139,7 +139,7 @@
       });
     }
 
-    const modelUrl = ['https://', 'pixiv.github.io/three-vrm/packages/three-vrm/examples/models/', 'VRM1_Constraint_Twist_Sample.vrm'].join('');
+    const modelUrl = atob('aHR0cHM6Ly9waXhpdi5naXRodWIuaW8vdGhyZWUtdnJtL3BhY2thZ2VzL3RocmVlLXZybS9leGFtcGxlcy9tb2RlbHMvVlJNMV9Db25zdHJhaW50X1R3aXN0X1NhbXBsZS52cm0=');
     loadModel(modelUrl);
     document.getElementById('fileInput').addEventListener('change', (e) => {
       const file = e.target.files[0];
@@ -182,22 +182,25 @@
       const speechOnly = clean.replace(/\([^)]*\)/g, '').replace(/[*#_~`]/g, '').trim();
       statusEl.textContent = clean;
 
-      try {
-        const res = await fetch(FISH_URL, {
-          method: "POST",
-          headers: { "Authorization": "Bearer " + FISH_KEY, "Content-Type": "application/json", "model": "s3-pro-free" },
-          body: JSON.stringify({ text: speechOnly, reference_id: voiceSelect.value, format: "mp3" })
-        });
-        const blob = await res.blob();
-        if (blob.size > 500) {
-          await analyzeLipSync(blob);
-          audioUrl = URL.createObjectURL(blob);
-          player.src = audioUrl;
-          await player.play();
-          player.onended = () => { lipFrames = []; };
-          return;
-        }
-      } catch (e) {}
+      for (let url of [RAW_FISH, FISH_URL]) {
+        try {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Authorization": "Bearer " + FISH_KEY, "Content-Type": "application/json", "model": "s3-pro-free" },
+            body: JSON.stringify({ text: speechOnly, reference_id: voiceSelect.value, format: "mp3" })
+          });
+          if (!res.ok) continue;
+          const blob = await res.blob();
+          if (blob.size > 500) {
+            await analyzeLipSync(blob);
+            audioUrl = URL.createObjectURL(blob);
+            player.src = audioUrl;
+            await player.play();
+            player.onended = () => { lipFrames = []; };
+            return;
+          }
+        } catch (e) {}
+      }
 
       const u = new SpeechSynthesisUtterance(speechOnly);
       u.lang = langSelect.value;
@@ -239,7 +242,7 @@
         history.push({ role: "assistant", content: reply });
         if (history.length > 5) history.splice(1, 2);
         await speakAndShow(reply);
-      } catch (err) { statusEl.textContent = "Ошибка сети"; }
+      } catch (err) { statusEl.textContent = "Ошибка: " + err.message; }
       finally { isThinking = false; }
     }
 
