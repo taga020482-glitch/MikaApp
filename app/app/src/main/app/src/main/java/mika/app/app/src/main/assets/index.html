@@ -169,7 +169,7 @@
     function resetAudio() {
       player.pause(); player.removeAttribute('src'); player.load(); lipFrames = [];
       if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
-      window.speechSynthesis.cancel();
+      if (window.speechSynthesis) window.speechSynthesis.cancel();
     }
 
     async function speakAndShow(rawReply) {
@@ -202,9 +202,11 @@
         } catch (e) {}
       }
 
-      const u = new SpeechSynthesisUtterance(speechOnly);
-      u.lang = langSelect.value;
-      window.speechSynthesis.speak(u);
+      if (window.speechSynthesis) {
+        const u = new SpeechSynthesisUtterance(speechOnly);
+        u.lang = langSelect.value;
+        window.speechSynthesis.speak(u);
+      }
     }
 
     function getPrompt() {
@@ -246,17 +248,28 @@
       finally { isThinking = false; }
     }
 
-    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (SpeechRec) {
-      const rec = new SpeechRec();
-      rec.interimResults = false;
-      micBtn.onclick = (e) => {
-        e.stopPropagation(); resetAudio(); rec.lang = langSelect.value;
-        try { rec.start(); micBtn.classList.add('listening'); statusEl.textContent = "Слушаю..."; } catch (err) {}
-      };
-      rec.onresult = (e) => askAI(e.results[0][0].transcript, false);
-      rec.onspeechend = () => { micBtn.classList.remove('listening'); rec.stop(); };
-    }
+    window.onNativeMicState = (st) => {
+      if (st === 'listen') { micBtn.classList.add('listening'); statusEl.textContent = "🎙️ Слушаю..."; }
+      else if (st === 'err') { micBtn.classList.remove('listening'); statusEl.textContent = "Нажми 🎙️ ещё раз"; }
+      else { micBtn.classList.remove('listening'); }
+    };
+    window.onNativeSpeech = (txt) => askAI(txt, false);
+
+    micBtn.onclick = (e) => {
+      e.stopPropagation();
+      resetAudio();
+      if (window.AndroidMika) {
+        window.AndroidMika.startVoice(langSelect.value);
+      } else {
+        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (SpeechRec) {
+          const rec = new SpeechRec();
+          rec.lang = langSelect.value;
+          rec.onresult = (ev) => askAI(ev.results[0][0].transcript, false);
+          rec.start();
+        }
+      }
+    };
 
     const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
     let pokeVel = new THREE.Vector3(), pokePos = new THREE.Vector3();
