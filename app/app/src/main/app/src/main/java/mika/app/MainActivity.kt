@@ -9,9 +9,7 @@ import android.graphics.PixelFormat
 import android.net.Uri
 import android.os.*
 import android.provider.Settings
-import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.view.*
 import android.webkit.*
 import android.widget.*
@@ -65,58 +63,74 @@ class MainActivity : AppCompatActivity() {
     }
 }
 
+class VoiceProxyActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val lang = intent.getStringExtra("lang") ?: "ru-RU"
+        val recIntent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Говори Мике...")
+        }
+        try {
+            startActivityForResult(recIntent, 777)
+        } catch (e: Exception) {
+            OverlayService.sendResult("")
+            finish()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 777 && resultCode == RESULT_OK) {
+            val text = data?.getStringArrayListExtra(RecognizerIntent.RESULTS_RECOGNITION)?.firstOrNull() ?: ""
+            OverlayService.sendResult(text)
+        } else {
+            OverlayService.sendResult("")
+        }
+        finish()
+    }
+}
+
 class OverlayService : Service() {
     private lateinit var wm: WindowManager
     private lateinit var root: FrameLayout
     private lateinit var web: WebView
-    private var speechRecognizer: SpeechRecognizer? = null
-    private val mainHandler = Handler(Looper.getMainLooper())
 
+    companion object {
+        var instance: OverlayService? = null
+        fun sendResult(text: String) {
+            instance?.mainHandler?.post {
+                instance?.web?.evaluateJavascript("window.onNativeMicState && window.onNativeMicState('idle')", null)
+                if (text.isNotEmpty()) {
+                    val safe = text.replace("'", "\\'").replace("\n", " ")
+                    instance?.web?.evaluateJavascript("window.onNativeSpeech && window.onNativeSpeech('$safe')", null)
+                }
+            }
+        }
+    }
+
+    val mainHandler = Handler(Looper.getMainLooper())
     override fun onBind(intent: Intent?): IBinder? = null
 
     inner class MikaBridge {
         @JavascriptInterface
         fun startVoice(lang: String) {
             mainHandler.post {
-                try {
-                    speechRecognizer?.destroy()
-                    speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this@OverlayService)
-                    val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                        putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
-                    }
-                    speechRecognizer?.setRecognitionListener(object : RecognitionListener {
-                        override fun onReadyForSpeech(params: Bundle?) {
-                            web.evaluateJavascript("window.onNativeMicState && window.onNativeMicState('listen')", null)
-                        }
-                        override fun onResults(results: Bundle?) {
-                            val list = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            val text = list?.firstOrNull()?.replace("'", "\\'") ?: ""
-                            web.evaluateJavascript("window.onNativeMicState && window.onNativeMicState('idle')", null)
-                            if (text.isNotEmpty()) {
-                                web.evaluateJavascript("window.onNativeSpeech && window.onNativeSpeech('$text')", null)
-                            }
-                        }
-                        override fun onError(error: Int) {
-                            web.evaluateJavascript("window.onNativeMicState && window.onNativeMicState('err')", null)
-                        }
-                        override fun onBeginningOfSpeech() {}
-                        override fun onRmsChanged(rmsdB: Float) {}
-                        override fun onBufferReceived(buffer: ByteArray?) {}
-                        override fun onEndOfSpeech() {}
-                        override fun onPartialResults(partialResults: Bundle?) {}
-                        override fun onEvent(eventType: Int, params: Bundle?) {}
-                    })
-                    speechRecognizer?.startListening(intent)
-                } catch (e: Exception) {
-                    web.evaluateJavascript("window.onNativeMicState && window.onNativeMicState('err')", null)
+                web.evaluateJavascript("window.onNativeMicState && window.onNativeMicState('listen')", null)
+                val i = Intent(this@OverlayService, VoiceProxyActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    putExtra("lang", lang)
                 }
+                startActivity(i)
             }
         }
     }
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         val chId = "mika_ch"
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
@@ -178,7 +192,7 @@ class OverlayService : Service() {
 
     override fun onDestroy() {
         super.onDestroy()
-        speechRecognizer?.destroy()
+        instance = null
         if (::root.isInitialized) wm.removeView(root)
         if (::web.isInitialized) web.destroy()
     }
