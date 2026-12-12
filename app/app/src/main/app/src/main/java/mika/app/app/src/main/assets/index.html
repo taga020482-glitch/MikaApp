@@ -58,8 +58,7 @@
         }
         await ctx.close();
       } catch (e) { lipFrames = []; }
-    }
-const scene = new THREE.Scene();
+    }    const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 50);
     camera.position.set(0, 1.15, 2.05);
 
@@ -119,12 +118,19 @@ const scene = new THREE.Scene();
     window.setPose = (p) => { currentPose = p; setEmotion('happy'); };
     window.setVoice = (v) => { currentVoice = v; history = [getPrompt()]; };
     window.setLang = (l) => { currentLang = l; history = [getPrompt()]; };
+    window.loadBase64Vrm = (b64) => {
+      const bin = atob(b64);
+      const arr = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      loadModel(URL.createObjectURL(new Blob([arr], { type: 'application/octet-stream' })));
+    };
 
     function resetAudio() {
       player.pause(); player.removeAttribute('src'); player.load(); lipFrames = [];
       if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
       window.AndroidMika?.onSpeakState(false);
-    }async function speakAndShow(rawReply) {
+    }
+async function speakAndShow(rawReply) {
       resetAudio();
       let emo = rawReply.includes('[angry]') ? 'angry' : (rawReply.includes('[surprised]') ? 'surprised' : 'happy');
       setEmotion(emo, 3500);
