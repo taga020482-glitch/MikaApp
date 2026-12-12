@@ -5,57 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
-    html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; font-family: sans-serif; touch-action: none; }
-    #ui { position: absolute; top: 34px; left: 6px; right: 6px; z-index: 10; display: flex; flex-direction: column; gap: 4px; pointer-events: none; }
-    .row { display: flex; gap: 4px; flex-wrap: wrap; justify-content: center; pointer-events: auto; }
-    .btn { background: rgba(255, 70, 130, 0.85); color: white; border: none; padding: 6px 8px; border-radius: 8px; font-size: 10px; font-weight: bold; }
-    .btn.pose { background: rgba(110, 80, 220, 0.85); }
-    .btn.pose.active { background: #4cd964; color: #0b1f10; }
-    #bottomPanel { position: absolute; bottom: 8px; left: 6px; right: 6px; z-index: 10; display: flex; flex-direction: column; align-items: center; gap: 6px; pointer-events: none; }
-    #status { color: #fff; background: rgba(15, 10, 25, 0.78); padding: 6px 10px; border-radius: 10px; font-size: 11px; text-align: center; max-width: 96%; line-height: 1.3; }
-    .controls-bar { display: flex; align-items: center; gap: 6px; pointer-events: auto; }
-    select { background: rgba(20, 14, 32, 0.85); color: #fff; border: 1px solid rgba(255,255,255,0.25); padding: 6px 8px; border-radius: 10px; font-size: 11px; }
-    #micBtn { width: 46px; height: 46px; border-radius: 50%; background: radial-gradient(circle, #ff758c, #ff7eb3); border: none; font-size: 20px; color: white; }
-    #micBtn.listening { animation: pulse 1s infinite; }
-    @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.12); } }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: transparent !important; touch-action: none; }
     input[type="file"] { display: none; }
   </style>
   <script>
     const cdn = atob('aHR0cHM6Ly9jZG4uanNkZWxpdnIubmV0L25wbS8=');
-    const map = {
+    const im = document.createElement('script');
+    im.type = 'importmap';
+    im.textContent = JSON.stringify({
       imports: {
         'three': cdn + 'three@0.167.0/build/three.module.js',
         'three/addons/': cdn + 'three@0.167.0/examples/jsm/',
         '@pixiv/three-vrm': cdn + '@pixiv/three-vrm@3.1.2/lib/three-vrm.module.min.js'
       }
-    };
-    const im = document.createElement('script');
-    im.type = 'importmap';
-    im.textContent = JSON.stringify(map);
+    });
     document.head.appendChild(im);
   </script>
 </head>
 <body>
-  <div id="ui">
-    <div class="row">
-      <button class="btn pose active" data-pose="idle">🧍 Стой</button>
-      <button class="btn pose" data-pose="dance">💃 Танец</button>
-      <button class="btn pose" data-pose="wave">👋 Привет</button>
-      <label class="btn">📂 .vrm<input type="file" id="fileInput" accept=".vrm,.glb"></label>
-    </div>
-  </div>
-  <div id="bottomPanel">
-    <div id="status">Загрузка 3D...</div>
-    <div class="controls-bar">
-      <select id="langSelect"><option value="ru-RU" selected>🇷🇺</option><option value="en-US">🇺🇸</option><option value="ja-JP">🇯🇵</option></select>
-      <button id="micBtn">🎙️</button>
-      <select id="voiceSelect">
-        <option value="6dc11f3f67a543f6ad4537a4a347e224" selected>🎀 Мита</option>
-        <option value="63bc41e652214372b15d9416a30a60b4">🌸 Жена</option>
-        <option value="3fc339d7c6474b11a221708e2a7b1c4b">🤖 Джарвис</option>
-      </select>
-    </div>
-  </div>
+  <input type="file" id="fileInput" accept=".vrm,.glb">
   <audio id="player" playsinline></audio>
   <script type="module">
     import * as THREE from 'three';
@@ -69,35 +37,31 @@
     const RAW_FISH = atob("aHR0cHM6Ly9hcGkuZmlzaC5hdWRpby92MS90dHM=");
     const FISH_URL = atob("aHR0cHM6Ly9jb3JzcHJveHkuaW8vPw==") + encodeURIComponent(RAW_FISH);
 
-    const statusEl = document.getElementById('status');
-    const langSelect = document.getElementById('langSelect');
-    const voiceSelect = document.getElementById('voiceSelect');
-    const micBtn = document.getElementById('micBtn');
     const player = document.getElementById('player');
-
+    let currentVoice = "6dc11f3f67a543f6ad4537a4a347e224";
+    let currentLang = "ru-RU";
     let lipFrames = [];
+
     async function analyzeLipSync(blob) {
       lipFrames = [];
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         const ctx = new AC();
-        const buf = await blob.arrayBuffer();
-        const audioData = await ctx.decodeAudioData(buf);
+        const audioData = await ctx.decodeAudioData(await blob.arrayBuffer());
         const raw = audioData.getChannelData(0);
         const step = Math.floor(audioData.sampleRate / 30);
         for (let i = 0; i < raw.length; i += step) {
           let sum = 0;
           for (let j = 0; j < step && i + j < raw.length; j++) sum += Math.abs(raw[i + j]);
-          const level = sum / step;
-          lipFrames.push(level > 0.015 ? Math.min(level * 7.5, 1.0) : 0);
+          const lvl = sum / step;
+          lipFrames.push(lvl > 0.015 ? Math.min(lvl * 7.5, 1.0) : 0);
         }
         await ctx.close();
       } catch (e) { lipFrames = []; }
     }
-
-    const scene = new THREE.Scene();
+const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(35, window.innerWidth / window.innerHeight, 0.1, 50);
-    camera.position.set(0, 1.18, 2.15);
+    camera.position.set(0, 1.15, 2.05);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     renderer.setClearColor(0x000000, 0);
@@ -133,61 +97,45 @@
         currentVrm = vrm;
         const hips = vrm.humanoid.getNormalizedBoneNode('hips');
         baseHipsY = hips ? hips.position.y : 0;
-        statusEl.textContent = 'Я тут! Нажми 🎙️ или погладь';
-      }, (xhr) => {
-        if (xhr.total > 0) statusEl.textContent = Math.round((xhr.loaded / xhr.total) * 100) + '%';
       });
     }
 
-    const modelUrl = atob('aHR0cHM6Ly9waXhpdi5naXRodWIuaW8vdGhyZWUtdnJtL3BhY2thZ2VzL3RocmVlLXZybS9leGFtcGxlcy9tb2RlbHMvVlJNMV9Db25zdHJhaW50X1R3aXN0X1NhbXBsZS52cm0=');
-    loadModel(modelUrl);
+    loadModel(atob('aHR0cHM6Ly9waXhpdi5naXRodWIuaW8vdGhyZWUtdnJtL3BhY2thZ2VzL3RocmVlLXZybS9leGFtcGxlcy9tb2RlbHMvVlJNMV9Db25zdHJhaW50X1R3aXN0X1NhbXBsZS52cm0='));
     document.getElementById('fileInput').addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (file) loadModel(URL.createObjectURL(file));
+      if (e.target.files[0]) loadModel(URL.createObjectURL(e.target.files[0]));
     });
-    let emotionTimer = null;
+
+    let emotionTimer = null, currentPose = 'idle', audioUrl = null;
     function setEmotion(name, duration = 2800) {
-      if (!currentVrm || !currentVrm.expressionManager) return;
+      if (!currentVrm?.expressionManager) return;
       ['happy', 'surprised', 'angry'].forEach(e => currentVrm.expressionManager.setValue(e, 0));
       if (name && name !== 'neutral') currentVrm.expressionManager.setValue(name, name === 'happy' ? 0.35 : 0.7);
       clearTimeout(emotionTimer);
       emotionTimer = setTimeout(() => {
-        if (currentVrm && currentVrm.expressionManager) ['happy', 'surprised', 'angry'].forEach(e => currentVrm.expressionManager.setValue(e, 0));
+        if (currentVrm?.expressionManager) ['happy', 'surprised', 'angry'].forEach(e => currentVrm.expressionManager.setValue(e, 0));
       }, duration);
     }
 
-    let currentPose = 'idle';
-    function setPose(poseName) {
-      currentPose = poseName;
-      document.querySelectorAll('.btn.pose').forEach(b => b.classList.toggle('active', b.dataset.pose === poseName));
-    }
-    document.querySelectorAll('.btn.pose').forEach(btn => {
-      btn.addEventListener('click', () => { setPose(btn.dataset.pose); setEmotion('happy'); });
-    });
+    window.setPose = (p) => { currentPose = p; setEmotion('happy'); };
+    window.setVoice = (v) => { currentVoice = v; history = [getPrompt()]; };
+    window.setLang = (l) => { currentLang = l; history = [getPrompt()]; };
 
-    let audioUrl = null;
     function resetAudio() {
       player.pause(); player.removeAttribute('src'); player.load(); lipFrames = [];
       if (audioUrl) { URL.revokeObjectURL(audioUrl); audioUrl = null; }
-      if (window.speechSynthesis) window.speechSynthesis.cancel();
-    }
-
-    async function speakAndShow(rawReply) {
+      window.AndroidMika?.onSpeakState(false);
+    }async function speakAndShow(rawReply) {
       resetAudio();
-      let emo = 'happy';
-      if (rawReply.includes('[angry]')) emo = 'angry';
-      else if (rawReply.includes('[surprised]')) emo = 'surprised';
+      let emo = rawReply.includes('[angry]') ? 'angry' : (rawReply.includes('[surprised]') ? 'surprised' : 'happy');
       setEmotion(emo, 3500);
-      const clean = rawReply.replace(/\[(happy|surprised|angry|neutral)\]/gi, '').trim();
-      const speechOnly = clean.replace(/\([^)]*\)/g, '').replace(/[*#_~`]/g, '').trim();
-      statusEl.textContent = clean;
+      const speechOnly = rawReply.replace(/\[(happy|surprised|angry|neutral)\]/gi, '').replace(/\([^)]*\)/g, '').replace(/[*#_~`]/g, '').trim();
 
       for (let url of [RAW_FISH, FISH_URL]) {
         try {
           const res = await fetch(url, {
             method: "POST",
             headers: { "Authorization": "Bearer " + FISH_KEY, "Content-Type": "application/json", "model": "s3-pro-free" },
-            body: JSON.stringify({ text: speechOnly, reference_id: voiceSelect.value, format: "mp3" })
+            body: JSON.stringify({ text: speechOnly, reference_id: currentVoice, format: "mp3" })
           });
           if (!res.ok) continue;
           const blob = await res.blob();
@@ -195,18 +143,14 @@
             await analyzeLipSync(blob);
             audioUrl = URL.createObjectURL(blob);
             player.src = audioUrl;
+            window.AndroidMika?.onSpeakState(true);
             await player.play();
-            player.onended = () => { lipFrames = []; };
+            player.onended = () => { lipFrames = []; window.AndroidMika?.onSpeakState(false); };
             return;
           }
         } catch (e) {}
       }
-
-      if (window.speechSynthesis) {
-        const u = new SpeechSynthesisUtterance(speechOnly);
-        u.lang = langSelect.value;
-        window.speechSynthesis.speak(u);
-      }
+      window.AndroidMika?.onSpeakState(false);
     }
 
     function getPrompt() {
@@ -215,24 +159,24 @@
         "63bc41e652214372b15d9416a30a60b4": "Ты нежная японская жена пользователя из Дагестана.",
         "3fc339d7c6474b11a221708e2a7b1c4b": "Ты Джарвис с сарказмом, обращайся «сэр»."
       };
-      return { role: "system", content: p[voiceSelect.value] + " Отвечай максимально коротко (1 предложение) без смайликов. В начале поставь тег [happy], [surprised] или [angry]." };
+      const l = {
+        "ru-RU": " Отвечай строго на русском, максимально коротко (1 предложение), без смайликов.",
+        "en-US": " Reply in English (1 short sentence), no emojis.",
+        "ja-JP": " 自然な日本語で1文だけで短く答えてください。絵文字なし。"
+      };
+      return { role: "system", content: p[currentVoice] + l[currentLang] + " В начале поставь тег [happy], [surprised] или [angry]." };
     }
 
-    let history = [getPrompt()];
-    voiceSelect.onchange = () => { history = [getPrompt()]; };
-
-    let isThinking = false;
-    async function askAI(userText, isTouch = false) {
+    let history = [getPrompt()], isThinking = false;
+    window.askAI = async function(userText, isTouch = false) {
       if (isThinking) return;
       const low = userText.toLowerCase();
       if (!isTouch) {
-        if (low.includes('танц') || low.includes('dance')) setPose('dance');
-        else if (low.includes('стой') || low.includes('хватит')) setPose('idle');
+        if (low.includes('танц') || low.includes('dance') || low.includes('踊')) window.setPose('dance');
+        else if (low.includes('стой') || low.includes('хватит') || low.includes('stop')) window.setPose('idle');
       }
       isThinking = true;
-      statusEl.textContent = "Думаю...";
       history.push({ role: "user", content: userText });
-
       try {
         const res = await fetch(CHAT_URL, {
           method: "POST",
@@ -244,70 +188,36 @@
         history.push({ role: "assistant", content: reply });
         if (history.length > 5) history.splice(1, 2);
         await speakAndShow(reply);
-      } catch (err) { statusEl.textContent = "Ошибка: " + err.message; }
+      } catch (err) { window.AndroidMika?.onSpeakState(false); }
       finally { isThinking = false; }
-    }
-
-    window.onNativeMicState = (st) => {
-      if (st === 'listen') { micBtn.classList.add('listening'); statusEl.textContent = "🎙️ Слушаю..."; }
-      else if (st === 'err') { micBtn.classList.remove('listening'); statusEl.textContent = "Нажми 🎙️ ещё раз"; }
-      else { micBtn.classList.remove('listening'); }
-    };
-    window.onNativeSpeech = (txt) => askAI(txt, false);
-
-    micBtn.onclick = (e) => {
-      e.stopPropagation();
-      resetAudio();
-      if (window.AndroidMika) {
-        window.AndroidMika.startVoice(langSelect.value);
-      } else {
-        const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-        if (SpeechRec) {
-          const rec = new SpeechRec();
-          rec.lang = langSelect.value;
-          rec.onresult = (ev) => askAI(ev.results[0][0].transcript, false);
-          rec.start();
-        }
-      }
     };
 
     const raycaster = new THREE.Raycaster(), pointer = new THREE.Vector2();
     let pokeVel = new THREE.Vector3(), pokePos = new THREE.Vector3();
-
     renderer.domElement.addEventListener('pointerdown', (e) => {
+      if (!e.isPrimary || !currentVrm) return;
       pointer.x = (e.clientX / window.innerWidth) * 2 - 1;
       pointer.y = -(e.clientY / window.innerHeight) * 2 + 1;
-      if (!currentVrm) return;
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(currentVrm.scene.children, true);
       if (hits.length > 0) {
         pokeVel.z -= 0.4; pokeVel.y += 0.15;
-        if (hits[0].point.y > 1.25) askAI("Тебя погладили по голове. Отреагируй мило в 1 предложении.", true);
-        else askAI("Тебя тыкнули пальцем. Отреагируй дерзко в 1 предложении.", true);
+        window.askAI(hits[0].point.y > 1.25 ? "Тебя погладили по голове. Отреагируй мило в 1 предложении." : "Тебя тыкнули пальцем. Отреагируй дерзко в 1 предложении.", true);
       }
     });
 
     function setBone(h, name, x, y, z, f) {
       const b = h.getNormalizedBoneNode(name);
-      if (!b) return;
-      b.rotation.x = THREE.MathUtils.lerp(b.rotation.x, x, f);
-      b.rotation.y = THREE.MathUtils.lerp(b.rotation.y, y, f);
-      b.rotation.z = THREE.MathUtils.lerp(b.rotation.z, z, f);
+      if (b) { b.rotation.x = THREE.MathUtils.lerp(b.rotation.x, x, f); b.rotation.y = THREE.MathUtils.lerp(b.rotation.y, y, f); b.rotation.z = THREE.MathUtils.lerp(b.rotation.z, z, f); }
     }
 
     const clock = new THREE.Clock();
     let blinkTimer = 0, smoothMouth = 0;
-
     function animate() {
       requestAnimationFrame(animate);
       const dt = Math.min(clock.getDelta(), 0.05), t = clock.getElapsedTime(), smooth = Math.min(dt * 8, 1);
-
-      let targetMouth = 0;
       const isSpeaking = !player.paused && !player.ended && player.currentTime > 0;
-      if (isSpeaking) {
-        const idx = Math.floor(player.currentTime * 30);
-        targetMouth = lipFrames[idx] !== undefined ? lipFrames[idx] : Math.max(0, Math.sin(t * 17)) * 0.8;
-      }
+      const targetMouth = isSpeaking ? (lipFrames[Math.floor(player.currentTime * 30)] ?? Math.max(0, Math.sin(t * 17)) * 0.8) : 0;
       smoothMouth = THREE.MathUtils.lerp(smoothMouth, targetMouth, Math.min(dt * 35, 1));
 
       pokeVel.addScaledVector(pokePos.clone().multiplyScalar(-120.0), dt);
@@ -315,12 +225,9 @@
       pokePos.addScaledVector(pokeVel, dt);
 
       if (currentVrm) {
-        const h = currentVrm.humanoid, s = isVrm0 ? -1 : 1;
-        const isDance = currentPose === 'dance', sm = isDance ? 2.1 : 1.0;
+        const h = currentVrm.humanoid, s = isVrm0 ? -1 : 1, isDance = currentPose === 'dance', sm = isDance ? 2.1 : 1.0;
         const beat = Math.abs(Math.sin(t * 2.8 * sm)), sway = Math.sin(t * 1.4 * sm);
-
-        let lUpX = 0.14, lUpY = 0.12 * s, lUpZ = -1.12 * s, lLoX = 0.22, lLoY = 0.2 * s, lLoZ = 0.25 * s;
-        let rUpX = 0.14, rUpY = -0.12 * s, rUpZ = 1.12 * s, rLoX = 0.22, rLoY = -0.2 * s, rLoZ = -0.25 * s;
+        let lUpX = 0.14, lUpZ = -1.12 * s, lLoZ = 0.25 * s, rUpX = 0.14, rUpZ = 1.12 * s, rLoZ = -0.25 * s;
 
         if (isDance) {
           const aw = Math.sin(t * 5.6);
@@ -330,16 +237,13 @@
           rUpX = -0.25; rUpZ = -0.35 * s; rLoZ = (-1.65 + Math.sin(t * 7.0) * 0.35) * s;
         }
 
-        setBone(h, 'leftUpperArm', lUpX, lUpY, lUpZ, smooth);
-        setBone(h, 'leftLowerArm', lLoX, lLoY, lLoZ, smooth);
-        setBone(h, 'rightUpperArm', rUpX, rUpY, rUpZ, smooth);
-        setBone(h, 'rightLowerArm', rLoX, rLoY, rLoZ, smooth);
+        setBone(h, 'leftUpperArm', lUpX, 0.12 * s, lUpZ, smooth);
+        setBone(h, 'leftLowerArm', 0.22, 0.2 * s, lLoZ, smooth);
+        setBone(h, 'rightUpperArm', rUpX, -0.12 * s, rUpZ, smooth);
+        setBone(h, 'rightLowerArm', 0.22, -0.2 * s, rLoZ, smooth);
 
         const hips = h.getNormalizedBoneNode('hips');
-        if (hips) {
-          hips.position.y = baseHipsY - beat * (isDance ? 0.045 : 0.018);
-          hips.rotation.z = sway * (isDance ? 0.12 : 0.04);
-        }
+        if (hips) { hips.position.y = baseHipsY - beat * (isDance ? 0.045 : 0.018); hips.rotation.z = sway * (isDance ? 0.12 : 0.04); }
         const spine = h.getNormalizedBoneNode('spine');
         if (spine) { spine.rotation.x = pokePos.z * 2.5; spine.rotation.z = sway * 0.05; }
 
